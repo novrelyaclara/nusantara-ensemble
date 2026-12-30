@@ -1,0 +1,43 @@
+services:
+  app:
+    build: .
+    ports: ["8080:8080"]
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/ensemble
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    # Reachable from this machine only, for running the tests. The password is for development.
+    ports: ["127.0.0.1:5432:5432"]
+    environment: { POSTGRES_USER: ensemble, POSTGRES_PASSWORD: ensemble, POSTGRES_DB: ensemble }
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "ensemble"], interval: 2s, retries: 30 }
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 2s, retries: 30 }
+
+  # docker compose --profile monitoring up
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.1.0
+    volumes: ["./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:11.4.0
+    ports: ["3000:3000"]
+    environment: { GF_AUTH_ANONYMOUS_ENABLED: "true", GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer, GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /dashboards/ensemble.json }
+    volumes:
+      - ./deploy/monitoring/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./deploy/monitoring/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./deploy/monitoring/ensemble.json:/dashboards/ensemble.json:ro
+
+volumes:
+  postgres:

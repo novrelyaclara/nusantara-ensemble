@@ -1,0 +1,30 @@
+spring:
+  application.name: nusantara-ensemble
+  threads.virtual.enabled: true
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/ensemble}
+    username: ${DATABASE_USER:ensemble}
+    password: ${DATABASE_PASSWORD:ensemble}
+  data.redis.url: ${REDIS_URL:redis://localhost:6379}
+  mvc.problemdetails.enabled: true
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+  # Behind a proxy (Codespaces, Kubernetes ingress) the real host arrives in X-Forwarded-* headers.
+  forward-headers-strategy: framework
+  compression:
+    enabled: true
+    mime-types: text/html,text/css,text/javascript,application/javascript,application/json,image/svg+xml
+
+management:
+  # A separate port, so metrics are never reachable through the public address.
+  server.port: ${MANAGEMENT_PORT:8081}
+  endpoints.web.exposure.include: health,prometheus
+  endpoint.health.probes.enabled: true
+
+ensemble:
+  # Browsers allowed to open the live connection. No cookies are used, so this only limits embedding.
+  allowed-origins: ${ALLOWED_ORIGINS:http://localhost:*,https://*.app.github.dev}
+  # A player who has not been heard from for this long gives up their notes.
+  silence-ms: 7000

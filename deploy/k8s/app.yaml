@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ensemble
+  labels: { app: ensemble }
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: ensemble } }
+  strategy:
+    # Never fewer servers than planned. Players on a stopping one reconnect to the others.
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: { app: ensemble }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8081"
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: ensemble
+          image: ghcr.io/OWNER/nusantara-ensemble:latest
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 8081 }
+          env:
+            - { name: DATABASE_URL, value: "jdbc:postgresql://postgres:5432/ensemble" }
+            - { name: REDIS_URL, value: "redis://redis:6379" }
+            - { name: ALLOWED_ORIGINS, value: "https://ensemble.example.com" }
+            - name: DATABASE_PASSWORD
+              valueFrom: { secretKeyRef: { name: ensemble-database, key: password } }
+          startupProbe: { httpGet: { path: /actuator/health/liveness, port: management }, periodSeconds: 2, failureThreshold: 60 }
+          livenessProbe: { httpGet: { path: /actuator/health/liveness, port: management }, periodSeconds: 10 }
+          readinessProbe: { httpGet: { path: /actuator/health/readiness, port: management }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 768Mi }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ensemble }
+spec:
+  selector: { app: ensemble }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ensemble
+  annotations:
+    # Live connections stay open for as long as people play.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: ensemble.example.com
+      http:
+        paths: [{ path: /, pathType: Prefix, backend: { service: { name: ensemble, port: { name: http } } } }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: ensemble }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: ensemble }
+  minReplicas: 3
+  maxReplicas: 10
+  metrics: [{ type: Resource, resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } } }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: ensemble }
+spec:
+  minAvailable: 2
+  selector: { matchLabels: { app: ensemble } }
