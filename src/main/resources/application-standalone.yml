@@ -1,0 +1,14 @@
+# One server, no Redis, no database. Used for free hosting.
+spring:
+  autoconfigure.exclude:
+    - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+    - org.springframework.boot.jdbc.autoconfigure.DataSourceTransactionManagerAutoConfiguration
+    - org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration
+    - org.springframework.boot.jdbc.autoconfigure.JdbcClientAutoConfiguration
+    - org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration
+    - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+  main.lazy-initialization: false
+
+management:
+  # No second port: free hosts only expose one, and metrics shouldn't be on it.
+  server.port: -1

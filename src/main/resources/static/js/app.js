@@ -1,12 +1,20 @@
+import { arrangePage } from './arrange.js';
 import { h, instrument, notice, partName } from './dom.js';
 import { msPerBeat, notesOf, placeTap, roundMs, schedule, TOLERANCE_MS } from './music.js';
 import { RoomConnection } from './net.js';
+import { pack, unpack } from './recording.js';
+import { Robot } from './robot.js';
 import { Band } from './sound.js';
 import { drawCircle, drawLanes } from './stage.js';
 
 const app = document.getElementById('app');
 const band = new Band();
+const MAX_PLAYERS = 40;
+const ROBOTS_AT_ONCE = 5;
+
+/** Songs that come with the app. */
 let songs = [];
+const uploaded = new Map();
 let leavePage = () => {};
 
 /** Private browsing can refuse storage. Nothing here depends on it. */
@@ -52,11 +60,12 @@ async function route() {
   try {
     if (!songs.length) songs = await api('/songs');
     if (page === 'r' && id) await joinPage(decodeURIComponent(id).toUpperCase());
-    else if (page === 'replay' && id) await replayPage(id);
+    else if (page === 'replay') await replayPage(id);
+    else if (page === 'arrange') leavePage = arrangePage({ show, api, go, songs });
     else homePage();
   } catch (error) {
-    show('message', h('h1', {}, error.status === 404 ? 'Nothing here' : 'Can’t reach the ensemble'),
-      h('p', {}, error.status === 404 ? 'This link is wrong, or the room has closed. Rooms close three hours after the last change.' : 'Check your connection, then try again.'),
+    show('message', h('h1', {}, error.status === 404 ? 'Nothing here' : error.badLink ? 'This recording can’t be opened' : 'Can’t reach the ensemble'),
+      h('p', {}, error.status === 404 ? 'This link is wrong, or the room has closed. Rooms close three hours after the last change.' : error.badLink ? `${error.message}. Copy the whole link and try again.` : 'Check your connection, then try again.'),
       h('button', { class: 'main', onclick: () => (error.status === 404 ? go('/') : route()) }, error.status === 404 ? 'Go to the start' : 'Try again'));
   }
 }
@@ -119,7 +128,8 @@ function homePage() {
       h('p', {}, 'Play angklung, tifa and gong together, live, from anywhere. Each phone becomes an instrument.')),
     h('div', { class: 'rack', role: 'group', 'aria-label': 'Try the angklung' },
       angklungs.map((part) => pad(part, async () => { await band.start(); band.play(part); }))),
-    h('div', { class: 'choices' }, start, join));
+    h('div', { class: 'choices' }, start, join),
+    h('p', {}, 'Teaching a group? ', h('a', { href: '/arrange' }, 'Arrange any song for your number of people')));
 }
 
 // ---- Join -----------------------------------------------------------------------
@@ -157,6 +167,8 @@ function roomPage(code, identity) {
   let frame = null;
   let stage = null;
   let shaking = false;
+  let closed = false;
+  const robots = [];
   let handover = { until: 0, names: [], parts: [] };
 
   const myParts = () => (room ? song.parts.filter((p) => room.parts[p.id].includes(connection.me)).map((p) => p.id) : []);
@@ -229,7 +241,11 @@ function roomPage(code, identity) {
   }
 
   function pads() {
-    return h('div', { class: 'pads', role: 'group', 'aria-label': 'Your instruments' }, myParts().map((id, i) => pad(partOf(id), tap, '1234567890-='[i])));
+    const mine = myParts();
+    const box = h('div', { class: `pads${mine.length > 6 ? ' many' : ''}`, role: 'group', 'aria-label': 'Your instruments' }, mine.map((id, i) => pad(partOf(id), tap, '1234567890-='[i] ?? '\u00a0')));
+    // Alone with a big song there are more instruments than fit. Then notes and instruments scroll sideways together.
+    stage?.board.style.setProperty('--instruments', mine.length);
+    return box;
   }
 
   function shakeButton() {
@@ -268,41 +284,65 @@ function roomPage(code, identity) {
     }));
   }
 
-  function shareButton() {
-    return h('button', { onclick: async () => {
-      const link = `${location.origin}/r/${code}`;
-      try {
-        if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ title: 'Nusantara Ensemble', text: 'Come play with me', url: link });
-        else {
-          await navigator.clipboard.writeText(link);
-          notice('Link copied. Send it to your friends.');
-        }
-      } catch (error) {
-        if (error.name !== 'AbortError') notice(`Share this link: ${link}`);
-      }
-    } }, 'Invite friends');
+  async function shareRecording(id) {
+    try {
+      const saved = await api(`/performances/${id}`);
+      await share(`${location.origin}/replay#${pack(saved, songs.map((s) => s.id))}`, `Listen to us play ${song.title}`, 'Link copied. The recording is in the link itself, so it never expires.');
+    } catch (error) {
+      notice(error.message);
+    }
   }
+
+  async function share(link, text, copied) {
+    try {
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ title: 'Nusantara Ensemble', text, url: link });
+      else {
+        await navigator.clipboard.writeText(link);
+        notice(copied);
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError') notice(`Share this link: ${link}`);
+    }
+  }
+
+  const shareButton = () => h('button', { onclick: () => share(`${location.origin}/r/${code}`, 'Come play with me', 'Link copied. Send it to your friends.') }, 'Invite friends');
 
   const startButton = (label) => h('button', { class: 'main', onclick: () => connection.send({ type: 'start' }) }, label);
   const hostName = () => h('p', { class: 'quiet' }, `${nameOf(room.hostId)} starts the song.`);
 
+  const songById = async (id) => songs.find((s) => s.id === id) ?? uploaded.get(id) ?? api(`/songs/${encodeURIComponent(id)}`);
+
+  function robotButtons() {
+    const free = MAX_PLAYERS - room.players.length;
+    return h('div', { class: 'choices' },
+      free >= ROBOTS_AT_ONCE && h('button', { class: 'small', onclick: () => {
+        for (let i = 0; i < ROBOTS_AT_ONCE; i++) robots.push(new Robot({ urls: [location.origin], code, index: robots.length, loadSong: songById }));
+      } }, `Add ${ROBOTS_AT_ONCE} robots`),
+      robots.length > 0 && h('button', { class: 'small', onclick: () => {
+        robots.splice(0).forEach((robot) => robot.quit());
+      } }, 'Send the robots home'));
+  }
+
   function lobby() {
     stage = null;
-    const picker = h('fieldset', { class: 'songs', disabled: !isHost() }, h('legend', {}, 'Song'), songs.map((s) =>
+    const picker = h('fieldset', { class: 'songs', disabled: !isHost() }, h('legend', {}, 'Song'), (songs.includes(song) ? songs : [song, ...songs]).map((s) =>
       h('label', { class: 'wish' }, h('input', { type: 'radio', name: 'song', value: s.id, checked: s.id === song.id, onchange: () => connection.send({ type: 'choose', songId: s.id }) }),
         h('span', {}, h('strong', {}, s.title), s.about))));
     show('lobby', h('header', {}, h('div', {}, h('p', {}, 'Room code'), h('h1', { class: 'code' }, code)), shareButton()),
       h('section', { class: 'mine' }, h('h2', {}, 'Your instruments. Try them.'), pads(), shakeButton()),
-      h('section', {}, h('h2', {}, room.players.length === 1 ? 'Only you so far' : `${room.players.length} players`), people()),
-      picker, isHost() ? startButton('Start the song') : hostName());
+      h('section', {}, h('h2', {}, room.players.length === 1 ? 'Only you so far' : `${room.players.length} players`), people(), isHost() && robotButtons()),
+      picker, song.parts.length > 6 * room.players.length && h('p', { class: 'quiet' }, `This song has ${song.parts.length} instruments. It gets easier with more friends.`),
+      isHost() ? startButton('Start the song') : hostName());
   }
 
   function playing() {
     stage = {
       round: h('h1', { 'aria-live': 'polite' }), feedback: h('p', { class: 'feedback' }),
+      board: h('div', { class: 'board' }),
       circle: h('canvas', { class: 'circle', role: 'img', 'aria-label': 'The song as a circle' }), lanes: h('canvas', { class: 'lanes', 'aria-hidden': 'true' }),
     };
-    show('playing', h('header', {}, h('div', {}, stage.round, h('p', {}, song.title), stage.feedback), stage.circle), stage.lanes, pads(), shakeButton());
+    show('playing', h('header', {}, h('div', {}, stage.round, h('p', {}, song.title), stage.feedback), stage.circle), stage.board, shakeButton());
+    stage.board.append(stage.lanes, pads());
   }
 
   function finished() {
@@ -312,15 +352,25 @@ function roomPage(code, identity) {
       h('ol', { class: 'rounds' }, roundScores.map((value, i) => h('li', {}, h('span', {}, `Round ${i + 1}`), h('progress', { max: 100, value, 'aria-label': `Round ${i + 1}` }), h('span', {}, `${value}%`)))),
       h('div', { class: 'choices' }, isHost() ? startButton('Play it again') : hostName(),
         isHost() && h('button', { onclick: () => connection.send({ type: 'choose', songId: song.id }) }, 'Back to the lobby'),
-        h('a', { href: `/replay/${id}`, target: '_blank' }, 'Open the recording')));
+        h('button', { onclick: () => shareRecording(id) }, 'Share the recording'), h('a', { href: `/replay/${id}`, target: '_blank' }, 'Listen to it')));
   }
 
-  connection.addEventListener('room', ({ detail }) => {
-    if (room && detail.version < room.version) return;
+  let newest = 0;
+  connection.addEventListener('room', async ({ detail }) => {
+    if (detail.version < newest) return;
+    newest = detail.version;
+    if (!songs.some((s) => s.id === detail.songId) && !uploaded.has(detail.songId)) {
+      try {
+        uploaded.set(detail.songId, await songById(detail.songId));
+      } catch (error) {
+        return notice(error.message);
+      }
+      if (detail.version < newest || closed) return; // Something newer arrived meanwhile.
+    }
     const before = room && room.songId === detail.songId ? { room, parts: myParts() } : null;
     const drawn = room && `${room.phase}${room.performance?.id}`;
     room = detail;
-    song = songs.find((s) => s.id === room.songId);
+    song = songs.find((s) => s.id === room.songId) ?? uploaded.get(room.songId);
     band.prepare(song.parts);
     if (room.performance?.id !== performanceId) {
       performanceId = room.performance?.id;
@@ -356,12 +406,13 @@ function roomPage(code, identity) {
     document.body.classList.toggle('reconnecting', detail === 'reconnecting');
     if (detail === 'reconnecting') notice('Connection lost. Getting you back in.');
   });
-  connection.addEventListener('problem', ({ detail }) => {
-    if (room) notice(detail);
-    else {
-      connection.close();
-      show('message', h('h1', {}, 'You can’t join this room'), h('p', {}, detail), h('button', { class: 'main', onclick: () => go('/') }, 'Go to the start'));
-    }
+  connection.addEventListener('problem', ({ detail }) => notice(detail));
+  connection.addEventListener('refused', ({ detail }) => {
+    leavePage();
+    leavePage = () => {};
+    show('message', h('h1', {}, room ? 'This room has ended' : 'You can’t join this room'),
+      h('p', {}, room ? 'The server restarted, or nobody played for a long time. Start a new room and share its code.' : detail),
+      h('button', { class: 'main', onclick: () => go('/') }, 'Go to the start'));
   });
 
   const onKey = (event) => {
@@ -374,6 +425,8 @@ function roomPage(code, identity) {
   show('message', h('p', {}, 'Joining the room'));
 
   leavePage = () => {
+    closed = true;
+    robots.forEach((robot) => robot.quit());
     connection.close();
     clearInterval(conductor);
     cancelAnimationFrame(frame);
@@ -386,8 +439,19 @@ function roomPage(code, identity) {
 // ---- Recording --------------------------------------------------------------------
 
 async function replayPage(id) {
-  const saved = await api(`/performances/${encodeURIComponent(id)}`);
-  const song = { ...songs.find((s) => s.id === saved.songId), bpm: saved.bpm, rounds: saved.rounds };
+  let saved;
+  if (id) {
+    saved = await api(`/performances/${encodeURIComponent(id)}`);
+    // From here on the address holds the recording itself, so whoever copies it has a link that lasts.
+    history.replaceState(null, '', `/replay#${pack(saved, songs.map((s) => s.id))}`);
+  } else {
+    try {
+      saved = unpack(location.hash.slice(1), songs);
+    } catch (error) {
+      throw Object.assign(error, { badLink: true });
+    }
+  }
+  const { song } = saved;
   const length = roundMs(song);
   const total = length * song.rounds;
   const circle = h('canvas', { class: 'circle', role: 'img', 'aria-label': 'The song as a circle' });
@@ -433,4 +497,11 @@ async function replayPage(id) {
 }
 
 addEventListener('popstate', route);
+addEventListener('click', (event) => {
+  // Links within the app don't reload it.
+  const link = event.target.closest('a');
+  if (!link || link.target || link.origin !== location.origin || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  go(link.pathname);
+});
 route();

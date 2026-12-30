@@ -3,8 +3,8 @@ package com.nusantara.ensemble.live;
 import com.nusantara.ensemble.EnsembleProperties;
 import com.nusantara.ensemble.performance.Hit;
 import com.nusantara.ensemble.performance.HitLog;
-import com.nusantara.ensemble.performance.PerformanceRepository;
-import com.nusantara.ensemble.performance.PerformanceRepository.Saved;
+import com.nusantara.ensemble.performance.Performances;
+import com.nusantara.ensemble.performance.Performances.Saved;
 import com.nusantara.ensemble.performance.Scoring;
 import com.nusantara.ensemble.room.Player;
 import com.nusantara.ensemble.room.Room;
@@ -13,6 +13,7 @@ import com.nusantara.ensemble.room.RoomStore;
 import com.nusantara.ensemble.song.Instrument;
 import com.nusantara.ensemble.song.Song;
 import com.nusantara.ensemble.song.SongLibrary;
+import com.nusantara.ensemble.song.Songs;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -37,11 +38,11 @@ public class RoomService {
     private static final int EARLY_OR_LATE_MS = 300;
 
     private final RoomStore rooms;
-    private final SongLibrary songs;
+    private final Songs songs;
     private final RoomChannel channel;
     private final Presence presence;
     private final HitLog hits;
-    private final PerformanceRepository performances;
+    private final Performances performances;
     private final SharedClock clock;
     private final long silenceMs;
     private final SecureRandom random = new SecureRandom();
@@ -49,8 +50,8 @@ public class RoomService {
     private final Counter notes;
     private final DistributionSummary noteAge;
 
-    public RoomService(RoomStore rooms, SongLibrary songs, RoomChannel channel, Presence presence, HitLog hits,
-                       PerformanceRepository performances, SharedClock clock, EnsembleProperties properties, MeterRegistry metrics) {
+    public RoomService(RoomStore rooms, Songs songs, RoomChannel channel, Presence presence, HitLog hits,
+                       Performances performances, SharedClock clock, EnsembleProperties properties, MeterRegistry metrics) {
         this.rooms = rooms;
         this.songs = songs;
         this.channel = channel;
@@ -71,8 +72,13 @@ public class RoomService {
     }
 
     public Room create() {
+        return create(SongLibrary.FIRST_SONG);
+    }
+
+    public Room create(String songId) {
+        Song song = songs.find(songId).orElseThrow(() -> new RoomException("That song isn't available any more. Upload it again."));
         while (true) {
-            Room room = Room.open(randomCode(), songs.get(SongLibrary.FIRST_SONG));
+            Room room = Room.open(randomCode(), song);
             if (rooms.create(room)) {
                 return room;
             }
@@ -171,7 +177,7 @@ public class RoomService {
         List<Integer> roundScores = Scoring.rounds(song, played);
         int score = Scoring.overall(roundScores);
         // Save first: if this server dies in between, another one repeats both steps harmlessly.
-        performances.save(new Saved(performance.id(), song.id(), song.bpm(), song.rounds(), Instant.ofEpochMilli(performance.startAt()),
+        performances.save(new Saved(performance.id(), song, Instant.ofEpochMilli(performance.startAt()),
                 score, room.players().stream().map(Player::name).toList(),
                 played.stream().map(h -> new Saved.Note(h.round(), h.part(), h.at())).toList()));
         change(room.code(), current -> current.finish(performance.id(), score, roundScores));
@@ -195,7 +201,7 @@ public class RoomService {
     }
 
     private Song songOf(Room room) {
-        return songs.get(room.songId());
+        return songs.find(room.songId()).orElseThrow(() -> new RoomException("The song of this room has expired. Choose another one."));
     }
 
     private String randomCode() {

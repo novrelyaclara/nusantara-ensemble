@@ -67,6 +67,20 @@ class PartAssignerTest {
     }
 
     @Test
+    void beforeTheMusicStartsPartsAreArrangedForPlayability() {
+        for (Song each : songs.all()) {
+            for (int players = 1; players <= Room.MAX_PLAYERS; players++) {
+                List<String> present = java.util.stream.IntStream.range(0, players).mapToObj(i -> "p" + i).toList();
+                var subject = new PartAssigner(each, Map.of("p0", Instrument.GONG));
+                var parts = subject.arrange(Map.of(), present);
+                check(each, parts, present, true);
+                assertThat(PartAssigner.partsOf(parts, "p0")).contains("gong");
+                assertThat(subject.arrange(parts, present)).as("asking again changes nothing").isEqualTo(parts);
+            }
+        }
+    }
+
+    @Test
     void wishesAreGrantedWhenPossible() {
         var wishing = new PartAssigner(song, Map.of("drummer", Instrument.TIFA, "gonger", Instrument.GONG));
         var parts = wishing.join(wishing.join(wishing.join(Map.of(), "any"), "drummer"), "gonger");

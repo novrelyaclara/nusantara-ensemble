@@ -8,7 +8,7 @@ import java.util.Map;
  *
  * @param tracks for each part, its notes as [beat, length in beats]
  */
-public record Song(String id, String title, String about, int beatsPerBar, int bars, int bpm, int rounds,
+public record Song(String id, String title, String about, double beatsPerBar, int bars, int bpm, int rounds,
                    List<Part> parts, Map<String, List<double[]>> tracks) {
 
     /** One thing one person can play: a single angklung pitch, one drum sound, or the gong. */
@@ -16,7 +16,7 @@ public record Song(String id, String title, String about, int beatsPerBar, int b
     }
 
     public Song {
-        double beats = (double) beatsPerBar * bars;
+        double beats = beatsPerBar * bars;
         require(id, bpm > 0 && rounds > 0 && beats > 0, "tempo, rounds and length must be positive");
         require(id, parts.stream().map(Part::id).distinct().count() == parts.size(), "part names must be unique");
         for (Part part : parts) {

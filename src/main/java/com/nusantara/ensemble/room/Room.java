@@ -41,7 +41,7 @@ public record Room(String code, long version, String songId, Phase phase, String
         List<Player> present = new ArrayList<>(players);
         present.add(player);
         return with(present, away.stream().filter(p -> !p.id().equals(player.id())).toList(),
-                PartAssigner.forPlayers(song, present).join(parts, player.id()));
+                phase == Phase.LOBBY ? arranged(present, song) : PartAssigner.forPlayers(song, present).join(parts, player.id()));
     }
 
     /** @param connection leave only if this connection still speaks for the player; null to always leave */
@@ -55,7 +55,8 @@ public record Room(String code, long version, String songId, Phase phase, String
         gone.add(player);
         // Keep the list bounded. The oldest ones are least likely to return.
         List<Player> remembered = gone.subList(Math.max(0, gone.size() - 2 * MAX_PLAYERS), gone.size());
-        return with(present, List.copyOf(remembered), PartAssigner.forPlayers(song, present).leave(parts, playerId));
+        return with(present, List.copyOf(remembered),
+                phase == Phase.LOBBY ? arranged(present, song) : PartAssigner.forPlayers(song, present).leave(parts, playerId));
     }
 
     public Room choose(String playerId, Song song) {
@@ -63,12 +64,7 @@ public record Room(String code, long version, String songId, Phase phase, String
         if (phase == Phase.PLAYING) {
             throw new RoomException("Wait for this song to finish.");
         }
-        PartAssigner assigner = PartAssigner.forPlayers(song, players);
-        Map<String, List<String>> fresh = Map.of();
-        for (Player player : players) {
-            fresh = assigner.join(fresh, player.id());
-        }
-        return new Room(code, version, song.id(), Phase.LOBBY, hostId, players, away, fresh, performance);
+        return new Room(code, version, song.id(), Phase.LOBBY, hostId, players, away, arranged(players, song), performance);
     }
 
     public Room start(String playerId, long now) {
@@ -97,8 +93,12 @@ public record Room(String code, long version, String songId, Phase phase, String
         return performance.startAt() + (song.rounds() + 1) * song.roundMs();
     }
 
-    Room atVersion(long newVersion) {
+    public Room atVersion(long newVersion) {
         return new Room(code, newVersion, songId, phase, hostId, players, away, parts, performance);
+    }
+
+    private Map<String, List<String>> arranged(List<Player> present, Song song) {
+        return PartAssigner.forPlayers(song, present).arrange(parts, present.stream().map(Player::id).toList());
     }
 
     private Room with(List<Player> present, List<Player> gone, Map<String, List<String>> assigned) {

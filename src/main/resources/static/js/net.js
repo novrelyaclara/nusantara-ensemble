@@ -2,7 +2,8 @@ import { SharedClock } from './clock.js';
 
 /**
  * The live connection to a room. Reconnects by itself and comes back as the same player.
- * Events: "room" (state), "hit", "status" ("live" or "reconnecting"), "problem" (text).
+ * Events: "room" (state), "hit", "status" ("live" or "reconnecting"),
+ * "problem" (text), and "refused" (text) when the room can't be entered, for example because it has ended.
  */
 export class RoomConnection extends EventTarget {
   clock = new SharedClock();
@@ -15,6 +16,7 @@ export class RoomConnection extends EventTarget {
   #failures = 0;
   #lastPong = 0;
   #closed = false;
+  #joining = false;
   #remember;
 
   /** @param {{name: string, wish: string, playerId?: string, secret?: string}} identity */
@@ -77,6 +79,7 @@ export class RoomConnection extends EventTarget {
   }
 
   #join() {
+    this.#joining = true;
     this.send({ type: 'join', ...this.#identity });
   }
 
@@ -94,6 +97,7 @@ export class RoomConnection extends EventTarget {
       }
       case 'joined':
         this.#failures = 0;
+        this.#joining = false;
         this.me = message.playerId;
         this.#identity.playerId = message.playerId;
         this.#identity.secret = message.secret;
@@ -112,7 +116,7 @@ export class RoomConnection extends EventTarget {
         this.#emit('hit', message.hit);
         break;
       case 'problem':
-        this.#emit('problem', message.message);
+        this.#emit(this.#joining ? 'refused' : 'problem', message.message);
         break;
     }
   }

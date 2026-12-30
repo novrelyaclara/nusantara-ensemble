@@ -1,7 +1,7 @@
 package com.nusantara.ensemble.live;
 
 import com.nusantara.ensemble.EnsembleApplication;
-import com.nusantara.ensemble.performance.PerformanceRepository;
+import com.nusantara.ensemble.performance.Performances;
 import com.nusantara.ensemble.room.Room;
 import com.nusantara.ensemble.room.RoomStore;
 import com.nusantara.ensemble.song.Song;
@@ -198,11 +198,11 @@ class LiveTest {
         rewind(code, 4 * song().roundMs());
         budi.awaitRoom(room -> room.path("phase").asString("").equals("FINISHED"));
         UUID id = UUID.fromString(budi.room.path("performance").path("id").asString(""));
-        var saved = first.getBean(PerformanceRepository.class).find(id).orElseThrow();
+        var saved = first.getBean(Performances.class).find(id).orElseThrow();
         assertThat(saved.players()).containsExactly("Ani", "Budi");
         assertThat(saved.hits()).hasSize(1);
-        first.getBean(PerformanceRepository.class).save(saved); // A second server doing the same must be harmless.
-        assertThat(second.getBean(PerformanceRepository.class).find(id).orElseThrow().hits()).hasSize(1);
+        first.getBean(Performances.class).save(saved); // A second server doing the same must be harmless.
+        assertThat(second.getBean(Performances.class).find(id).orElseThrow().hits()).hasSize(1);
         var response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create("http://localhost:" + port(second) + "/api/performances/" + id)).build(), HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.body()).contains("Budi").doesNotContain(ani.id).doesNotContain("secret");

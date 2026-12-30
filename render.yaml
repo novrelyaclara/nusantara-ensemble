@@ -1,0 +1,15 @@
+# Runs the app for free on render.com, as one server that needs no database. See "Put it online for free" in the README.
+services:
+  - type: web
+    name: nusantara-ensemble
+    runtime: docker
+    plan: free
+    region: singapore # Close to Indonesia. Others: oregon, ohio, virginia, frankfurt.
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: standalone
+      # The free plan has 512 MB of memory and a tenth of a processor.
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -Xss512k

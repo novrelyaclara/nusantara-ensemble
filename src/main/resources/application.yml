@@ -7,6 +7,7 @@ spring:
     password: ${DATABASE_PASSWORD:ensemble}
   data.redis.url: ${REDIS_URL:redis://localhost:6379}
   mvc.problemdetails.enabled: true
+  servlet.multipart: { max-file-size: 512KB, max-request-size: 520KB }
 
 server:
   port: ${PORT:8080}
@@ -25,6 +26,8 @@ management:
 
 ensemble:
   # Browsers allowed to open the live connection. No cookies are used, so this only limits embedding.
-  allowed-origins: ${ALLOWED_ORIGINS:http://localhost:*,https://*.app.github.dev}
+  allowed-origins: ${ALLOWED_ORIGINS:http://localhost:*,https://*.app.github.dev,https://*.onrender.com}
   # A player who has not been heard from for this long gives up their notes.
   silence-ms: 7000
+  # New rooms one address may open. Load tests need more.
+  rooms-per-minute: ${ROOMS_PER_MINUTE:20}

@@ -5,3 +5,4 @@ target/
 .DS_Store
 *.log
 __MACOSX/
+songs.jsonl

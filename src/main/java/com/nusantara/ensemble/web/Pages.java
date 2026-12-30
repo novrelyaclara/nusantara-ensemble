@@ -14,7 +14,7 @@ import java.io.IOException;
 @Controller
 class Pages {
     /** Shared links open the same app, which reads the address itself. */
-    @GetMapping({"/r/{code}", "/replay/{id}"})
+    @GetMapping({"/r/{code}", "/replay", "/replay/{id}", "/arrange"})
     String app() {
         return "forward:/index.html";
     }
